@@ -1,11 +1,17 @@
 /**
- * AI Provider — streaming LLM completions via OpenAI, Anthropic, Gemini, or Ollama.
+ * AI Provider — streaming LLM completions via OpenAI, Anthropic, Gemini, Ollama,
+ * or the locally installed Claude Code CLI.
  *
- * Uses Node.js built-in https/http modules — no npm dependencies.
+ * Uses Node.js built-in modules — no npm dependencies.
  */
 
 import * as https from 'https';
 import * as http from 'http';
+import * as os from 'os';
+import * as path from 'path';
+import * as readline from 'readline';
+import { spawn } from 'child_process';
+import { existsSync } from 'fs';
 import type { AISettings } from './settings-store';
 
 export interface AIRequestOptions {
@@ -32,7 +38,7 @@ export interface AIChatRequestOptions {
 // ─── Model routing ────────────────────────────────────────────────────
 
 interface ModelRoute {
-  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'lm-studio' | 'openai-compatible';
+  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'lm-studio' | 'openai-compatible' | 'claude-code';
   modelId: string;
 }
 
@@ -49,6 +55,10 @@ const MODEL_ROUTES: Record<string, ModelRoute> = {
   'anthropic-claude-opus': { provider: 'anthropic', modelId: 'claude-opus-4-7' },
   'anthropic-claude-sonnet': { provider: 'anthropic', modelId: 'claude-sonnet-4-6' },
   'anthropic-claude-haiku': { provider: 'anthropic', modelId: 'claude-haiku-4-5-20251001' },
+  // Claude Code CLI (uses the local `claude` login, e.g. a Claude Pro/Max plan)
+  'claude-code-opus': { provider: 'claude-code', modelId: 'opus' },
+  'claude-code-sonnet': { provider: 'claude-code', modelId: 'sonnet' },
+  'claude-code-haiku': { provider: 'claude-code', modelId: 'haiku' },
   // Google Gemini
   'gemini-gemini-2.5-pro': { provider: 'gemini', modelId: 'gemini-2.5-pro' },
   'gemini-gemini-2.5-flash': { provider: 'gemini', modelId: 'gemini-2.5-flash' },
@@ -66,10 +76,10 @@ function resolveModel(model: string | undefined, config: AISettings): ModelRoute
   // If the model key is not in our routing table, strip provider prefix and route directly
   if (model) {
     // Order matters: check longer prefixes first to avoid partial matches
-    const prefixes = ['openai-compatible-', 'lm-studio-', 'anthropic-', 'gemini-', 'ollama-', 'openai-'] as const;
+    const prefixes = ['openai-compatible-', 'lm-studio-', 'claude-code-', 'anthropic-', 'gemini-', 'ollama-', 'openai-'] as const;
     for (const prefix of prefixes) {
       if (model.startsWith(prefix)) {
-        return { provider: prefix.slice(0, -1) as 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'openai-compatible' | 'lm-studio', modelId: model.slice(prefix.length) };
+        return { provider: prefix.slice(0, -1) as ModelRoute['provider'], modelId: model.slice(prefix.length) };
       }
     }
     return { provider: config.provider, modelId: model };
@@ -81,10 +91,10 @@ function resolveModel(model: string | undefined, config: AISettings): ModelRoute
     }
     // Handle dynamic model IDs (e.g. "ollama-llama3.2")
     // Order matters: check longer prefixes first to avoid partial matches
-    const prefixes = ['openai-compatible-', 'lm-studio-', 'anthropic-', 'gemini-', 'ollama-', 'openai-'] as const;
+    const prefixes = ['openai-compatible-', 'lm-studio-', 'claude-code-', 'anthropic-', 'gemini-', 'ollama-', 'openai-'] as const;
     for (const prefix of prefixes) {
       if (config.defaultModel.startsWith(prefix)) {
-        return { provider: prefix.slice(0, -1) as 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'openai-compatible' | 'lm-studio', modelId: config.defaultModel.slice(prefix.length) };
+        return { provider: prefix.slice(0, -1) as ModelRoute['provider'], modelId: config.defaultModel.slice(prefix.length) };
       }
     }
   }
@@ -96,6 +106,7 @@ function resolveModel(model: string | undefined, config: AISettings): ModelRoute
     ollama: 'llama3',
     'openai-compatible': config.openaiCompatibleModel?.trim() || 'gpt-4o',
     'lm-studio': config.lmStudioModel?.trim() || 'local-model',
+    'claude-code': 'sonnet',
   };
   return { provider: config.provider, modelId: defaults[config.provider] || 'gpt-4o-mini' };
 }
@@ -129,6 +140,8 @@ function hasProviderCredentials(provider: ModelRoute['provider'], config: AISett
       return !!(config.openaiCompatibleBaseUrl && config.openaiCompatibleApiKey);
     case 'lm-studio':
       return !!config.lmStudioBaseUrl;
+    case 'claude-code':
+      return !!findClaudeCodeBinary();
     default:
       return false;
   }
@@ -193,6 +206,9 @@ export async function* streamAI(
         options.signal
       );
       break;
+    case 'claude-code':
+      yield* streamClaudeCode(route.modelId, [{ role: 'user', content: options.prompt }], options.systemPrompt, options.signal);
+      break;
   }
 }
 
@@ -241,6 +257,116 @@ export async function* streamAIChat(
         options.signal
       );
       break;
+    case 'claude-code':
+      yield* streamClaudeCode(route.modelId, options.messages, options.systemPrompt, options.signal);
+      break;
+  }
+}
+
+// ─── Claude Code CLI ─────────────────────────────────────────────────
+
+// GUI apps don't inherit the shell PATH, so fall back to the usual install spots.
+// ponytail: fixed list + PATH; add a settings override if users report odd installs.
+export function findClaudeCodeBinary(): string | null {
+  const home = os.homedir();
+  const dirs = [
+    ...(process.env.PATH || '').split(path.delimiter),
+    path.join(home, '.local', 'bin'),
+    path.join(home, '.claude', 'local'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const candidate = path.join(dir, 'claude');
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+const CLAUDE_CODE_DEFAULT_SYSTEM_PROMPT = 'You are a helpful, concise assistant.';
+
+// The CLI takes one prompt per run, so earlier turns are inlined as a transcript.
+export function buildClaudeCodePrompt(messages: ChatMessage[]): string {
+  if (messages.length <= 1) return messages[0]?.content ?? '';
+  const history = messages
+    .slice(0, -1)
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+    .join('\n\n');
+  const last = messages[messages.length - 1];
+  return `Conversation so far:\n\n${history}\n\nReply to the user's latest message:\n\n${last.content}`;
+}
+
+/**
+ * Runs `claude -p` in stream-json mode and yields text deltas. Auth comes from
+ * the user's own `claude` login, so no API key is stored in SuperCmd. Tools,
+ * MCP servers, slash commands, hooks and settings files are all disabled: this
+ * is plain chat, not an agent. Temperature is not supported by the CLI.
+ */
+async function* streamClaudeCode(
+  model: string,
+  messages: ChatMessage[],
+  systemPrompt?: string,
+  signal?: AbortSignal
+): AsyncGenerator<string> {
+  const bin = findClaudeCodeBinary();
+  if (!bin) {
+    throw new Error('Claude Code is not installed. Install it from https://claude.com/claude-code and run `claude` then `/login`.');
+  }
+
+  const args = [
+    '-p',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--model', model,
+    '--tools', '',
+    '--setting-sources', '',
+    '--strict-mcp-config',
+    '--disable-slash-commands',
+    '--no-session-persistence',
+    '--system-prompt', systemPrompt || CLAUDE_CODE_DEFAULT_SYSTEM_PROMPT,
+  ];
+
+  const child = spawn(bin, args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'pipe'] });
+  const onAbort = () => child.kill('SIGTERM');
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  let stderr = '';
+  let spawnError = null as Error | null;
+  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+  const exited = new Promise<number | null>((resolve) => {
+    child.on('error', (err) => { spawnError = err; resolve(null); });
+    child.on('close', (code) => resolve(code));
+  });
+
+  // Prompt goes over stdin: no argv length limit, no flag parsing of user text.
+  child.stdin.on('error', () => {});
+  child.stdin.end(buildClaudeCodePrompt(messages));
+
+  let failure: string | null = null;
+  try {
+    for await (const line of readline.createInterface({ input: child.stdout })) {
+      let event: any;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (event.type === 'stream_event' && event.event?.type === 'content_block_delta' && event.event.delta?.type === 'text_delta') {
+        yield event.event.delta.text;
+      } else if (event.type === 'result' && event.is_error) {
+        failure = typeof event.result === 'string' && event.result.trim() ? event.result.trim() : 'Claude Code request failed.';
+      }
+    }
+    const code = await exited;
+    if (signal?.aborted) return;
+    if (spawnError) throw spawnError;
+    if (failure) throw new Error(failure);
+    if (code) throw new Error(stderr.trim() || `Claude Code exited with code ${code}`);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    if (child.exitCode === null) child.kill('SIGTERM');
   }
 }
 

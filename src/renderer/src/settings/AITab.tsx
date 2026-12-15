@@ -42,6 +42,7 @@ import {
 const getProviderOptions = (t: (key: string) => string) => [
   { id: 'openai' as const, label: t('settings.ai.llm.provider.openai'), description: t('settings.ai.llm.providerDescriptions.openai') },
   { id: 'anthropic' as const, label: t('settings.ai.llm.provider.anthropic'), description: t('settings.ai.llm.providerDescriptions.anthropic') },
+  { id: 'claude-code' as const, label: t('settings.ai.llm.provider.claudeCode'), description: t('settings.ai.llm.providerDescriptions.claudeCode') },
   { id: 'gemini' as const, label: t('settings.ai.llm.provider.gemini'), description: t('settings.ai.llm.providerDescriptions.gemini') },
   { id: 'ollama' as const, label: t('settings.ai.llm.provider.ollama'), description: t('settings.ai.llm.providerDescriptions.ollama') },
   { id: 'lm-studio' as const, label: t('settings.ai.llm.provider.lmStudio'), description: t('settings.ai.llm.providerDescriptions.lmStudio') },
@@ -72,6 +73,11 @@ const MODELS_BY_PROVIDER: Record<string, { id: string; label: string }[]> = {
     { id: 'anthropic-claude-opus', label: 'Claude Opus' },
     { id: 'anthropic-claude-sonnet', label: 'Claude Sonnet' },
     { id: 'anthropic-claude-haiku', label: 'Claude Haiku' },
+  ],
+  'claude-code': [
+    { id: 'claude-code-sonnet', label: 'Claude Sonnet' },
+    { id: 'claude-code-opus', label: 'Claude Opus' },
+    { id: 'claude-code-haiku', label: 'Claude Haiku' },
   ],
   gemini: [
     { id: 'gemini-gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
@@ -1086,6 +1092,10 @@ const AITab: React.FC = () => {
                       className="sc-input"
                     />
                   </div>
+                )}
+
+                {ai.provider === 'claude-code' && (
+                  <p className="text-[0.625rem] text-[var(--text-subtle)] leading-snug">{t('settings.ai.llm.claudeCode.hint')}</p>
                 )}
 
                 {ai.provider === 'lm-studio' && (

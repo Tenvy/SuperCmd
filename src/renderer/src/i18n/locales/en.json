@@ -268,6 +268,7 @@
           "label": "Provider",
           "openai": "OpenAI",
           "anthropic": "Claude",
+          "claudeCode": "Claude Code",
           "gemini": "Gemini",
           "ollama": "Ollama",
           "lmStudio": "LM Studio",
@@ -276,6 +277,7 @@
         "providerDescriptions": {
           "openai": "GPT family models",
           "anthropic": "Anthropic Claude models",
+          "claudeCode": "Your Claude plan via the Claude Code CLI",
           "gemini": "Google Gemini models",
           "ollama": "Local models",
           "lmStudio": "Local models via LM Studio",
@@ -312,6 +314,9 @@
             "qwen25": "Alibaba multilingual model (7B)",
             "deepseekR1": "Reasoning-focused model (7B)"
           }
+        },
+        "claudeCode": {
+          "hint": "Uses the Claude Code CLI installed on this Mac and its login (run `claude`, then `/login`). No API key needed; usage counts toward your Claude plan. Tools are disabled: this is chat only."
         },
         "lmStudio": {
           "baseUrl": {

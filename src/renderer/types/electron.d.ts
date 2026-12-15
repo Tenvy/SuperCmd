@@ -203,7 +203,7 @@ export interface ExtensionBundle {
 }
 
 export interface AISettings {
-  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'lm-studio' | 'openai-compatible';
+  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'lm-studio' | 'openai-compatible' | 'claude-code';
   openaiApiKey: string;
   anthropicApiKey: string;
   geminiApiKey: string;

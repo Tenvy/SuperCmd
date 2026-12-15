@@ -37,7 +37,7 @@ function oauthVaultKey(provider: string): string {
 }
 
 export interface AISettings {
-  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'openai-compatible' | 'lm-studio';
+  provider: 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'openai-compatible' | 'lm-studio' | 'claude-code';
   openaiApiKey: string;
   anthropicApiKey: string;
   geminiApiKey: string;

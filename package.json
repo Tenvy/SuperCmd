@@ -63,7 +63,7 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "SuperCmdLabs",
+        "owner": "Tenvy",
         "repo": "SuperCmd",
         "releaseType": "release"
       }
